@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>حرب الفضاء الاحترافية</title>
+    <style>
+        body { margin: 0; padding: 0; background: #000; color: #fff; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; overflow: hidden; touch-action: none; }
+        canvas { display: block; }
+        
+        /* واجهة المستخدم */
+        #ui { position: absolute; top: 10px; left: 10px; pointer-events: none; z-index: 10; }
+        .stat { background: rgba(0, 0, 0, 0.6); padding: 5px 15px; border-radius: 20px; margin-bottom: 5px; border: 1px solid #3498db; }
+        
+        /* المتجر */
+        #shop-btn { position: absolute; top: 10px; right: 10px; padding: 10px 20px; background: #f1c40f; color: #000; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; z-index: 20; }
+        #shop-menu { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(20, 20, 20, 0.95); padding: 30px; border-radius: 15px; display: none; text-align: center; border: 2px solid #f1c40f; z-index: 100; min-width: 250px; }
+        .shop-item { background: #333; padding: 15px; margin: 10px 0; border-radius: 8px; cursor: pointer; transition: 0.3s; }
+        .shop-item:hover { background: #444; }
+
+        /* الشاشات */
+        .overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 200; }
+        .btn-start { padding: 15px 40px; font-size: 1.5rem; background: #3498db; color: white; border: none; border-radius: 50px; cursor: pointer; transition: 0.3s; }
+        .btn-start:hover { background: #2980b9; transform: scale(1.1); }
+        
+        #joystick { position: absolute; bottom: 40px; left: 40px; width: 100px; height: 100px; background: rgba(255,255,255,0.1); border-radius: 50%; display: none; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <div class="stat">🚀 المستوى: <span id="level">1</span></div>
+    <div class="stat">⭐ النقاط: <span id="score">0</span></div>
+    <div class="stat">💰 المال: <span id="money">0</span></div>
+    <div class="stat">❤️ الصحة: <span id="health">100</span>%</div>
+</div>
+
+<button id="shop-btn" onclick="toggleShop()">🛒 المتجر (P)</button>
+
+<div id="shop-menu">
+    <h2>متجر الأسلحة 🛸</h2>
+    <div class="shop-item" onclick="buyWeapon('triple')">سلاح ثلاثي (50$)</div>
+    <div class="shop-item" onclick="buyWeapon('fast')">سرعة إطلاق عالية (100$)</div>
+    <div class="shop-item" onclick="buyHealth()">إصلاح المركبة (20$)</div>
+    <button onclick="toggleShop()" style="margin-top: 10px; background: #e74c3c; color: white; border: none; padding: 5px 15px; border-radius: 5px;">إغلاق</button>
+</div>
+
+<div id="start-screen" class="overlay">
+    <h1 style="color: #3498db; font-size: 3rem; margin-bottom: 20px;">حرب النجوم</h1>
+    <button class="btn-start" onclick="startGame()">إقلاع 🚀</button>
+    <p style="margin-top: 20px;">الأسهم للحركة | Space لإطلاق النار</p>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    // إعدادات اللعبة
+    let score = 0, money = 0, level = 1, health = 100;
+    let isPlaying = false, isPaused = false;
+    let weaponType = 'normal', fireRate = 400;
+
+    // نظام الصوت
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playSound(freq, type, dur) {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.type = type; osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        g.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + dur);
+        osc.start(); osc.stop(audioCtx.currentTime + dur);
+    }
+
+    // المركبة
+    const player = {
+        x: canvas.width / 2, y: canvas.height - 80,
+        w: 50, h: 50, speed: 7,
+        draw() {
+            ctx.fillStyle = '#3498db';
+            ctx.beginPath();
+            ctx.moveTo(this.x, this.y - 25);
+            ctx.lineTo(this.x - 25, this.y + 25);
+            ctx.lineTo(this.x + 25, this.y + 25);
+            ctx.closePath();
+            ctx.fill();
+            // قمرة القيادة
+            ctx.fillStyle = '#fff';
+            ctx.beginPath(); ctx.arc(this.x, this.y, 8, 0, Math.PI*2); ctx.fill();
+            // النيران
+            ctx.fillStyle = '#e67e22';
+            ctx.fillRect(this.x - 5, this.y + 25, 10, 15);
+        }
+    };
+
+    let bullets = [], enemies = [], stars = [];
+
+    // إنشاء النجوم
+    for(let i=0; i<150; i++) stars.push({ x: Math.random()*canvas.width, y: Math.random()*canvas.height, s: Math.random()*2 });
+
+    const keys = {};
+    window.onkeydown = (e) => { 
+        keys[e.code] = true; 
+        if(e.code === 'KeyP') toggleShop();
+        if(e.code === 'Space') shoot();
+    };
+    window.onkeyup = (e) => keys[e.code] = false;
+
+    function shoot() {
+        if(!isPlaying || isPaused) return;
+        playSound(600, 'square', 0.1);
+        if(weaponType === 'normal') {
+            bullets.push({ x: player.x, y: player.y - 30, s: 10 });
+        } else if(weaponType === 'triple') {
+            bullets.push({ x: player.x, y: player.y - 30, s: 10, angle: 0 });
+            bullets.push({ x: player.x, y: player.y - 30, s: 10, angle: -0.2 });
+            bullets.push({ x: player.x, y: player.y - 30, s: 10, angle: 0.2 });
+        }
+    }
+
+    function toggleShop() {
+        isPaused = !isPaused;
+        document.getElementById('shop-menu').style.display = isPaused ? 'block' : 'none';
+    }
+
+    function buyWeapon(type) {
+        if(type === 'triple' && money >= 50) { money -= 50; weaponType = 'triple'; }
+        if(type === 'fast' && money >= 100) { money -= 100; fireRate = 150; }
+        updateUI();
+    }
+
+    function buyHealth() {
+        if(money >= 20 && health < 100) { money -= 20; health = 100; updateUI(); }
+    }
+
+    function startGame() {
+        document.getElementById('start-screen').style.display = 'none';
+        isPlaying = true;
+        update();
+    }
+
+    function updateUI() {
+        document.getElementById('score').innerText = score;
+        document.getElementById('money').innerText = money;
+        document.getElementById('level').innerText = level;
+        document.getElementById('health').innerText = health;
+    }
+
+    function spawnEnemy() {
+        if(!isPlaying || isPaused) return;
+        let size = Math.random() * 40 + 20;
+        enemies.push({
+            x: Math.random() * (canvas.width - size),
+            y: -size,
+            size: size,
+            speed: Math.random() * (2 + level) + 1,
+            hp: Math.ceil(level / 2)
+        });
+    }
+    setInterval(spawnEnemy, 1000);
+
+    function update() {
+        if(!isPlaying || isPaused) return;
+
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // تحريك النجوم
+        ctx.fillStyle = '#fff';
+        stars.forEach(s => {
+            s.y += 0.5;
+            if(s.y > canvas.height) s.y = 0;
+            ctx.fillRect(s.x, s.y, s.s, s.s);
+        });
+
+        // تحريك اللاعب
+        if((keys['ArrowLeft'] || keys['KeyA']) && player.x > 30) player.x -= player.speed;
+        if((keys['ArrowRight'] || keys['KeyD']) && player.x < canvas.width - 30) player.x += player.speed;
+        player.draw();
+
+        // تحريك الرصاص
+        bullets.forEach((b, i) => {
+            b.y -= b.s;
+            if(b.angle) b.x += b.angle * 5;
+            ctx.fillStyle = '#f1c40f';
+            ctx.fillRect(b.x - 2, b.y, 4, 15);
+            if(b.y < 0) bullets.splice(i, 1);
+        });
+
+        // تحريك النيازك
+        enemies.forEach((en, i) => {
+            en.y += en.speed;
+            
+            // رسم النيزك
+            ctx.fillStyle = '#7f8c8d';
+            ctx.beginPath(); ctx.arc(en.x + en.size/2, en.y + en.size/2, en.size/2, 0, Math.PI*2); ctx.fill();
+
+            // تصادم مع الرصاص
+            bullets.forEach((b, bi) => {
+                if(b.x > en.x && b.x < en.x + en.size && b.y > en.y && b.y < en.y + en.size) {
+                    en.hp--;
+                    bullets.splice(bi, 1);
+                    if(en.hp <= 0) {
+                        enemies.splice(i, 1);
+                        score += 10;
+                        money += 5;
+                        playSound(200, 'noise', 0.2);
+                        if(score % 100 === 0) { level++; playSound(800, 'sine', 0.5); }
+                        updateUI();
+                    }
+                }
+            });
+
+            // تصادم مع اللاعب
+            if(player.x + 20 > en.x && player.x - 20 < en.x + en.size && player.y + 20 > en.y && player.y - 20 < en.y + en.size) {
+                enemies.splice(i, 1);
+                health -= 20;
+                playSound(100, 'sawtooth', 0.4);
+                updateUI();
+                if(health <= 0) location.reload();
+            }
+
+            if(en.y > canvas.height) enemies.splice(i, 1);
+        });
+
+        requestAnimationFrame(update);
+    }
+
+    // دعم اللمس للموبايل
+    canvas.addEventListener('touchmove', (e) => {
+        if(!isPlaying || isPaused) return;
+        let touch = e.touches[0];
+        player.x = touch.clientX;
+        if(frame % 5 === 0) shoot(); // إطلاق تلقائي عند اللمس
+    });
+    let frame = 0;
+</script>
+
+</body>
+</html>
